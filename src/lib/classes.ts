@@ -214,19 +214,21 @@ export async function studentClasses(db: SupabaseClient, studentId: string) {
   const classIds = (memberships ?? []).map((row) => row.class_id as string);
   if (!classIds.length) return [];
   const [{ data: classes }, { data: projects }] = await Promise.all([
-    db.from("classes").select("id,name").in("id", classIds),
+    db.from("classes").select("id,name,owner_id").in("id", classIds),
     db.from("class_projects").select("class_id,project_id").in("class_id", classIds),
   ]);
   // Titles of the instructors' own projects; the student can't read those rows themselves.
   const generated = [...new Set((projects ?? []).map((item) => item.project_id as string).filter(isGeneratedId))];
-  const { data: titles } = generated.length ? await recordDb().from("generated_projects").select("id,title").in("id", generated) : { data: [] };
-  const known = [...ASSIGNABLE, ...((titles ?? []) as { id: string; title: string }[])];
+  const { data: titles } = generated.length ? await recordDb().from("generated_projects").select("id,title,owner_id").in("id", generated) : { data: [] };
+  const own = (titles ?? []) as { id: string; title: string; owner_id: string }[];
   return (classes ?? []).map((row) => ({
     id: row.id as string,
     name: row.name as string,
     projects: (projects ?? [])
       .filter((item) => item.class_id === row.id)
-      .map((item) => known.find((project) => project.id === item.project_id))
-      .filter((project): project is { id: string; title: string } => Boolean(project)),
+      // A generated project's title shows only in its owner's classes, whatever the assignment says.
+      .map((item) => ASSIGNABLE.find((project) => project.id === item.project_id) ?? own.find((project) => project.id === item.project_id && project.owner_id === row.owner_id))
+      .filter((project) => project !== undefined)
+      .map(({ id, title }) => ({ id, title })),
   }));
 }
